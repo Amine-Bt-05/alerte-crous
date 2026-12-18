@@ -1,10 +1,25 @@
 {
- "2542": {
-  "checked": 1797626057.182956,
-  "status": "nodate"
+ "items": {
+  "2542": {
+   "checked": 1797626057.182956,
+   "status": "none"
+  },
+  "3006": {
+   "checked": 1797626057.182956,
+   "detail": null,
+   "notified_at": 1797626057.182956,
+   "reminders": 0,
+   "status": "ok"
+  }
  },
- "3006": {
-  "checked": 1797626057.182956,
-  "status": "notified"
+ "meta": {
+  "campaign_sig": "48|True|2027-08-31 00:00:00",
+  "day": "2026-12-18",
+  "fails": 0,
+  "last_ok": 1797627581.172092,
+  "last_summary": "2026-12-18",
+  "n_compatible": 1,
+  "runs_today": 1,
+  "unexpected": 0
  }
 }
