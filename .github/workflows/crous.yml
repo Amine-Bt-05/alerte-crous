@@ -1,0 +1,43 @@
+name: Alerte CROUS
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # toutes les 5 min (GitHub peut retarder de quelques minutes)
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Envoyer un message de test sur Telegram"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crous
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Vérifier les logements
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST_MESSAGE: ${{ inputs.test && '1' || '0' }}
+        run: python crous_bot.py
+      - name: Sauvegarder les logements déjà vus
+        run: |
+          git config user.name "crous-bot"
+          git config user.email "crous-bot@users.noreply.github.com"
+          # 1 fois par jour : garde le dépôt "actif" (GitHub coupe les bots inactifs après 60 jours)
+          date -u +%Y-%m-%d > dernier-passage.txt
+          git add seen.json dernier-passage.txt 2>/dev/null || true
+          git diff --cached --quiet || (git commit -m "maj logements vus" && git push)
