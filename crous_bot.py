@@ -1,13 +1,16 @@
 """
 Bot d'alerte CROUS -> Telegram (Île-de-France)
 
-Toutes les 5 minutes :
-  1. regarde les logements CROUS disponibles en Île-de-France (Paris, Créteil, Versailles) ;
-  2. pour chaque nouveau logement, vérifie sur le site du CROUS s'il est libre pour tes dates
-     (dates réglées plus bas).
-     C'est la même vérification que le bouton « Vérifier les disponibilités » et elle
-     ne demande AUCUNE connexion : ton compte MesServices n'est jamais utilisé ;
-  3. si c'est bon, t'envoie un message Telegram avec le loyer, les dates et le trajet.
+À chaque passage (toutes les 5 à 15 min, lancé par GitHub) :
+  1. lit tes commandes Telegram (/tout, /statut, /aide) et y répond ;
+  2. vérifie que la campagne CROUS surveillée est toujours la bonne ;
+  3. regarde les logements CROUS disponibles en Île-de-France ;
+  4. vérifie les dates de chaque nouveau logement (même vérification que le bouton
+     « Vérifier les disponibilités », SANS connexion : ton compte n'est jamais utilisé) ;
+  5. t'envoie les alertes, les rappels, et le résumé du soir.
+
+En cas d'erreur, rien n'est perdu : le bot réessaie, te prévient si le site ne répond plus,
+et t'envoie quand même l'alerte si seules les dates n'ont pas pu être vérifiées.
 
 Variables d'environnement :
   TELEGRAM_TOKEN    token du bot donné par @BotFather
@@ -19,36 +22,77 @@ import math
 import os
 import sys
 import time
+import traceback
 from datetime import date, datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # ---------------- RÉGLAGES ----------------
 TOOL_ID = 48                          # campagne « Mon logement pour cette année 2026-2027 »
 DESTINATION = (48.8336, 2.3505)       # point d'arrivée du trajet (lat, lon)
 BUDGET_EUR = 600                      # au-dessus : prévenu quand même, avec ⚠️
-# Dates d'entrée testées, de la plus tôt à la plus tard. La 1re qui marche est retenue.
-ARRIVAL_DATES = ["2027-02-15", "2027-03-01", "2027-03-15", "2027-04-01"]
-IDEAL_LAST_ARRIVAL = "2027-03-01"     # au-delà : avertissement « entrée tardive »
+ARRIVAL_DATES = ["2027-02-15", "2027-03-01", "2027-03-15", "2027-04-01"]  # testées dans l'ordre
+IDEAL_LAST_ARRIVAL = "2027-03-01"     # après : ⚠️ entrée tardive
 DEPARTURE_DATE = "2027-08-31"
-# Toute l'Île-de-France (lon, lat)
-BOUNDS = {"nw": (1.40, 49.25), "se": (3.60, 48.10)}
-RECHECK_HOURS = 6                     # revérifie les dates d'un logement refusé toutes les 6 h
+ALMOST_DEPARTURE = "2027-07-31"       # sortie plus tôt acceptée en « presque bon »
+BOUNDS = {"nw": (1.40, 49.25), "se": (3.60, 48.10)}  # toute l'Île-de-France (lon, lat)
+RECHECK_HOURS = 6                     # revérifie un logement « pas libre » toutes les 6 h
+REMIND_HOURS = 4                      # rappel si un logement signalé est toujours libre
+MAX_REMINDERS = 3
+FAILS_BEFORE_ALERT = 3                # passages ratés d'affilée avant de te prévenir (~15-30 min)
+SUMMARY_HOUR = 20                     # résumé quotidien à partir de 20 h (heure de Paris)
 STATE_FILE = Path(__file__).with_name("seen.json")
 # ------------------------------------------
 
+PARIS = ZoneInfo("Europe/Paris")
 BASE = "https://trouverunlogement.lescrous.fr"
-SEARCH_API = f"{BASE}/api/fr/search/{TOOL_ID}"
-HEADERS = {
+OCCUPATION = {"alone": "seul", "couple": "couple", "house_sharing": "colocation"}
+HELP = (
+    "🤖 <b>Commandes</b>\n"
+    "/tout : tous les logements libres en Île-de-France maintenant, avec leurs dates vérifiées\n"
+    "/statut : état du bot (dernier passage, erreurs)\n"
+    "/aide : cette liste\n\n"
+    "Je lis tes commandes à chaque passage : la réponse arrive en 5 à 15 min."
+)
+
+session = requests.Session()
+session.headers.update({
     "Accept": "application/json",
     "User-Agent": "Mozilla/5.0 (alerte-crous perso, 1 requete / 5 min)",
     "Origin": BASE,
     "Referer": f"{BASE}/tools/{TOOL_ID}/search",
-}
-OCCUPATION = {"alone": "seul", "couple": "couple", "house_sharing": "colocation"}
-session = requests.Session()
-session.headers.update(HEADERS)
+})
+# Réessaie tout seul 3 fois (après 2 s, 4 s, 8 s) en cas d'erreur réseau ou de serveur.
+_retry = Retry(total=3, backoff_factor=2, status_forcelist=[429, 500, 502, 503, 504],
+               allowed_methods=["GET", "POST"])
+session.mount("https://", HTTPAdapter(max_retries=_retry))
+
+
+class SiteError(Exception):
+    pass
+
+
+# ---------------- Outils ----------------
+def now_ts():
+    return datetime.now(timezone.utc).timestamp()
+
+
+def paris_now():
+    return datetime.now(PARIS)
+
+
+def fmt_time(ts):
+    return datetime.fromtimestamp(ts, PARIS).strftime("%d/%m à %H:%M") if ts else "jamais"
+
+
+def fr_date(iso):
+    mois = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+    d = date.fromisoformat(iso[:10])
+    return f"{'1er' if d.day == 1 else d.day} {mois[d.month - 1]} {d.year}"
 
 
 def distance_km(a, b):
@@ -59,10 +103,80 @@ def distance_km(a, b):
 
 
 def estimate_minutes(d):
-    """Estimation grossière porte-à-porte en transports (métro dans Paris, RER au-delà)."""
-    if d <= 8:
-        return round(12 + 3.0 * d)
-    return round(12 + 24 + 2.2 * (d - 8))
+    return round(12 + 3.0 * d) if d <= 8 else round(36 + 2.2 * (d - 8))
+
+
+# ---------------- Telegram ----------------
+def tg(method, **data):
+    token = os.environ["TELEGRAM_TOKEN"]
+    r = requests.post(f"https://api.telegram.org/bot{token}/{method}", data=data, timeout=30)
+    r.raise_for_status()
+    return r.json()
+
+
+def send(text):
+    """Envoie un message (découpé si trop long). Réessaie 3 fois."""
+    chunks, cur = [], ""
+    for block in text.split("\n\n"):
+        if len(cur) + len(block) > 3800:
+            chunks.append(cur)
+            cur = ""
+        cur += block + "\n\n"
+    chunks.append(cur)
+    for chunk in chunks:
+        if not chunk.strip():
+            continue
+        for attempt in range(3):
+            try:
+                tg("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"], text=chunk.strip(),
+                   parse_mode="HTML", disable_web_page_preview="true")
+                break
+            except requests.RequestException:
+                if attempt == 2:
+                    raise
+                time.sleep(3)
+        time.sleep(1)
+
+
+def read_commands(meta):
+    """Renvoie la liste des commandes reçues depuis le dernier passage."""
+    try:
+        res = tg("getUpdates", offset=meta.get("tg_offset", 0), timeout=0)
+    except requests.RequestException:
+        return []
+    cmds = []
+    for upd in res.get("result", []):
+        meta["tg_offset"] = upd["update_id"] + 1
+        msg = upd.get("message") or {}
+        if str((msg.get("chat") or {}).get("id")) != str(os.environ["TELEGRAM_CHAT_ID"]):
+            continue  # on ignore toute autre personne
+        text = (msg.get("text") or "").strip().lower()
+        if text.startswith("/"):
+            cmds.append(text.split()[0].split("@")[0])
+    return cmds
+
+
+# ---------------- Site du CROUS ----------------
+def check_campaign(meta):
+    """Te prévient (une fois) si le CROUS change de campagne."""
+    try:
+        r = session.get(f"{BASE}/api/global/context", timeout=30)
+        r.raise_for_status()
+        tools = r.json().get("tools", {})
+    except (requests.RequestException, ValueError):
+        return
+    cur = tools.get("currentSchoolYear") or {}
+    sig = f"{cur.get('id')}|{cur.get('isEnabled')}|{cur.get('accommodationEndDate')}"
+    if meta.get("campaign_sig") == sig:
+        return
+    if "campaign_sig" in meta or cur.get("id") != TOOL_ID or not cur.get("isEnabled"):
+        send("📢 <b>Changement de campagne CROUS</b>\n"
+             f"Campagne actuelle du site : n°{cur.get('id')} (année {cur.get('managementYear')}, "
+             f"active : {'oui' if cur.get('isEnabled') else 'non'}, "
+             f"logements jusqu'au {str(cur.get('accommodationEndDate'))[:10]}).\n"
+             f"Le bot surveille la campagne n°{TOOL_ID}. "
+             "Si le numéro a changé, demande à Claude s'il faut mettre à jour le bot.")
+    meta["campaign_sig"] = sig
 
 
 def search_all():
@@ -75,116 +189,295 @@ def search_all():
                          {"lon": BOUNDS["se"][0], "lat": BOUNDS["se"][1]}],
             "equipment": [], "price": {"max": 10000000}, "area": {"min": 0},
         }
-        r = session.post(SEARCH_API, json=body, timeout=30)
-        r.raise_for_status()
-        res = r.json()["results"]
+        try:
+            r = session.post(f"{BASE}/api/fr/search/{TOOL_ID}", json=body, timeout=30)
+            r.raise_for_status()
+            res = r.json()["results"]
+        except (requests.RequestException, ValueError, KeyError) as e:
+            raise SiteError(f"recherche impossible ({e.__class__.__name__}: {str(e)[:150]})")
         items += res["items"]
         if len(items) >= res["total"]["value"] or not res["items"] or page >= 20:
-            return items
+            break
         page += 1
+        time.sleep(1)
+    return [it for it in items
+            if it.get("available") and not it.get("inUnavailabilityPeriod")
+            and "lat" in ((it.get("residence") or {}).get("location") or {})]
+
+
+def _periods(item_id, mode, arrival, departure):
+    """Renvoie la liste des périodes, ou None si le site a renvoyé une erreur."""
+    url = f"{BASE}/api/fr/tools/{TOOL_ID}/accommodations/{item_id}/availabilities"
+    try:
+        r = session.get(url, params={"occupationMode": mode, "arrivalDate": arrival,
+                                     "departureDate": departure}, timeout=30)
+        time.sleep(1.5)  # on reste poli avec le site
+        if r.status_code != 200:
+            return None
+        return r.json().get("periodsAvailable") or []
+    except (requests.RequestException, ValueError):
+        return None
 
 
 def check_dates(item):
-    """Renvoie (mode, arrivée, départ) pour la 1re période qui convient, sinon None."""
+    """
+    Renvoie (statut, détail) avec statut parmi :
+      ok      libre pour tes dates (entrée au plus tard le 1er mars)
+      late    libre, mais entrée après le 1er mars (au plus tard le 1er avril)
+      almost  libre seulement avec une sortie fin juillet
+      none    pas libre pour tes dates
+      error   le site n'a pas répondu : dates non vérifiées
+    """
     modes = [m["type"] for m in item.get("occupationModes", [])] or ["alone"]
-    for arrival in ARRIVAL_DATES:
-        for mode in modes:
-            url = f"{BASE}/api/fr/tools/{TOOL_ID}/accommodations/{item['id']}/availabilities"
-            r = session.get(url, params={"occupationMode": mode, "arrivalDate": arrival,
-                                         "departureDate": DEPARTURE_DATE}, timeout=30)
-            time.sleep(1.5)  # on reste poli avec le site
-            if r.status_code != 200:
-                continue
-            periods = r.json().get("periodsAvailable") or []
-            if periods:
-                p = periods[0]
-                return mode, p["arrivalDate"][:10], p["departureDate"][:10]
-    return None
+    errors = 0
+    for departure in (DEPARTURE_DATE, ALMOST_DEPARTURE):
+        for arrival in ARRIVAL_DATES:
+            for mode in modes:
+                p = _periods(item["id"], mode, arrival, departure)
+                if p is None:
+                    errors += 1
+                    continue
+                if p:
+                    arr, dep = p[0]["arrivalDate"][:10], p[0]["departureDate"][:10]
+                    if departure == ALMOST_DEPARTURE:
+                        status = "almost"
+                    else:
+                        status = "ok" if arr <= IDEAL_LAST_ARRIVAL else "late"
+                    return status, {"mode": mode, "arr": arr, "dep": dep}
+        if errors:
+            break  # inutile de tester « presque bon » si le site renvoie des erreurs
+    return ("error", None) if errors else ("none", None)
 
 
-def fr_date(iso):
-    mois = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
-    d = date.fromisoformat(iso)
-    jour = "1er" if d.day == 1 else str(d.day)
-    return f"{jour} {mois[d.month - 1]} {d.year}"
-
-
-def format_item(item, match):
-    mode, arr, dep = match
+# ---------------- Messages ----------------
+def describe(item, status, detail, title):
     res = item.get("residence") or {}
-    loc = res.get("location") or {}
+    loc = res["location"]
     d = distance_km(DESTINATION, (loc["lat"], loc["lon"]))
     rents = {m.get("type"): (m.get("rent") or {}).get("min") for m in item.get("occupationModes", [])}
+    mode = (detail or {}).get("mode") or next(iter(rents), "alone")
     rent = rents.get(mode)
+    lines = [title,
+             f"<b>{item.get('label', '?')}</b> – {res.get('label', '?')} "
+             f"(CROUS {(res.get('entity') or {}).get('name', '?')})",
+             f"📍 {res.get('address', '?')}"]
+    if detail:
+        lines.append(f"📅 Du {fr_date(detail['arr'])} au {fr_date(detail['dep'])}")
+    if status == "late":
+        lines.append(f"⚠️ Entrée après le {fr_date(IDEAL_LAST_ARRIVAL)}")
+    if status == "almost":
+        lines.append(f"⚠️ Sortie avant le {fr_date(DEPARTURE_DATE)} : il te faudra une solution pour la fin")
+    if status == "error":
+        lines.append("⚠️ Dates NON vérifiées (le site n'a pas répondu) : regarde vite toi-même")
     rent_txt = f"{rent / 100:.0f} € / mois ({OCCUPATION.get(mode, mode)})" if rent else "loyer non indiqué"
-    budget_warn = f"\n⚠️ Au-dessus de ton budget de {BUDGET_EUR} €" if rent and rent / 100 > BUDGET_EUR else ""
-    date_warn = "" if arr <= IDEAL_LAST_ARRIVAL else f"\n⚠️ Entrée après le {fr_date(IDEAL_LAST_ARRIVAL)}"
-    area = (item.get("area") or {}).get("min", "?")
-    crous = (res.get("entity") or {}).get("name", "?")
+    lines.append(f"💶 {rent_txt}")
+    if rent and rent / 100 > BUDGET_EUR:
+        lines.append(f"⚠️ Au-dessus de ton budget de {BUDGET_EUR} €")
+    lines.append(f"📐 {(item.get('area') or {}).get('min', '?')} m²")
+    lines.append(f"🚇 ≈ {estimate_minutes(d)} min de trajet (estimation, {d:.1f} km)")
     url = f"{BASE}/tools/{TOOL_ID}/accommodations/{item['id']}"
     itin = (f"https://www.google.com/maps/dir/?api=1&origin={loc['lat']},{loc['lon']}"
             f"&destination={DESTINATION[0]},{DESTINATION[1]}&travelmode=transit")
-    return (
-        f"🏠 <b>Logement CROUS libre pour tes dates !</b>\n"
-        f"<b>{item.get('label', '?')}</b> – {res.get('label', '?')} (CROUS {crous})\n"
-        f"📍 {res.get('address', '?')}\n"
-        f"📅 Du {fr_date(arr)} au {fr_date(dep)}{date_warn}\n"
-        f"💶 {rent_txt}{budget_warn}\n"
-        f"📐 {area} m²\n"
-        f"🚇 ≈ {estimate_minutes(d)} min de trajet (estimation, {d:.1f} km)\n\n"
-        f"👉 <a href=\"{url}\">Réserver sur le CROUS</a>\n"
-        f"🗺️ <a href=\"{itin}\">Vrai trajet sur Google Maps</a>"
-    )
+    lines.append(f"\n👉 <a href=\"{url}\">Réserver sur le CROUS</a>")
+    lines.append(f"🗺️ <a href=\"{itin}\">Vrai trajet sur Google Maps</a>")
+    return "\n".join(lines)
 
 
-def send(text):
-    token, chat = os.environ["TELEGRAM_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
-    r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                      data={"chat_id": chat, "text": text, "parse_mode": "HTML",
-                            "disable_web_page_preview": "true"}, timeout=30)
-    r.raise_for_status()
+TITLES = {
+    "ok": "🏠 <b>Logement CROUS libre pour tes dates !</b>",
+    "late": "🏠 <b>Logement CROUS libre (entrée tardive)</b>",
+    "almost": "🟡 <b>Logement CROUS presque bon (sortie fin juillet)</b>",
+    "error": "❓ <b>Nouveau logement CROUS : dates non vérifiées</b>",
+}
+ICON = {"ok": "✅", "late": "⚠️", "almost": "🟡", "none": "❌", "error": "❓"}
+ALERT_STATUSES = ("ok", "late", "almost")
+
+
+# ---------------- Commandes ----------------
+def cmd_tout(items, known, now):
+    if not items:
+        send("📋 Aucun logement CROUS libre en Île-de-France en ce moment.")
+        return
+    send(f"📋 Je vérifie les dates de {len(items)} logement(s), un instant…")
+    rows = []
+    for it in items:
+        k = known.get(str(it["id"])) or {}
+        if k.get("status") not in (None, "error") and now - k.get("checked", 0) < 15 * 60:
+            status, detail = k["status"], k.get("detail")  # vérifié il y a moins de 15 min
+        else:
+            status, detail = check_dates(it)
+        res = it["residence"]
+        rents = [(m.get("rent") or {}).get("min") for m in it.get("occupationModes", [])]
+        rents = [r for r in rents if r]
+        dates = f" · {fr_date(detail['arr'])} → {fr_date(detail['dep'])}" if detail else ""
+        rent = f" · {min(rents) / 100:.0f} €" if rents else ""
+        url = f"{BASE}/tools/{TOOL_ID}/accommodations/{it['id']}"
+        rows.append((list(ICON).index(status),
+                     f"{ICON[status]} <a href=\"{url}\">{it.get('label', '?')} – {res.get('label', '?')}</a>"
+                     f"{rent}{dates}"))
+    rows.sort()
+    send("📋 <b>Logements CROUS libres en Île-de-France</b>\n"
+         "✅ tes dates · ⚠️ entrée tardive · 🟡 sortie fin juillet · ❌ pas libre pour tes dates · "
+         "❓ non vérifié\n\n" + "\n\n".join(r for _, r in rows))
+
+
+def cmd_statut(meta, n_items):
+    err = meta.get("last_error")
+    send("🤖 <b>Statut du bot</b>\n"
+         f"Dernier passage réussi : {fmt_time(meta.get('last_ok'))}\n"
+         f"Logements libres en Île-de-France : {n_items if n_items is not None else '?'}\n"
+         f"Compatibles avec tes dates : {meta.get('n_compatible', '?')}\n"
+         f"Passages ratés d'affilée : {meta.get('fails', 0)}\n"
+         f"Dernière erreur : {fmt_time(meta.get('last_error_at')) + ' – ' + err if err else 'aucune'}")
+
+
+# ---------------- Programme principal ----------------
+def load_state():
+    if not STATE_FILE.exists():
+        return {"meta": {}, "items": {}}
+    data = json.loads(STATE_FILE.read_text())
+    if isinstance(data, list):
+        return {"meta": {}, "items": {}}
+    if "items" not in data:  # ancien format : {id: {"status": "notified"|"nodate", "checked": ...}}
+        items = {}
+        for k, v in data.items():
+            if v.get("status") == "notified":
+                items[k] = {"status": "ok", "checked": v["checked"], "notified_at": v["checked"],
+                            "reminders": 0, "detail": None}
+            else:
+                items[k] = {"status": "none", "checked": v.get("checked", 0)}
+        return {"meta": {}, "items": items}
+    return data
+
+
+def save_state(state):
+    STATE_FILE.write_text(json.dumps(state, indent=1, sort_keys=True))
 
 
 def main():
     if os.environ.get("TEST_MESSAGE") == "1":
-        send("✅ Ton bot CROUS est bien branché. Tu recevras un message ici dès qu'un logement "
-             "en Île-de-France est libre pour tes dates.")
-        print("Message de test envoyé.")
+        send("✅ Ton bot CROUS est bien branché.\n\n" + HELP)
         return
 
-    # state = {id: {"status": "notified" | "nodate", "checked": timestamp}}
-    state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
-    if isinstance(state, list):  # ancien format
-        state = {}
-    now = datetime.now(timezone.utc).timestamp()
+    state = load_state()
+    meta, known = state["meta"], state["items"]
+    now = now_ts()
+    cmds = read_commands(meta)
+    if "/aide" in cmds or "/start" in cmds or "/help" in cmds:
+        send(HELP)
 
-    items = [it for it in search_all()
-             if it.get("available") and not it.get("inUnavailabilityPeriod")
-             and "lat" in ((it.get("residence") or {}).get("location") or {})]
-    new_state, sent = {}, 0
+    items = None
+    try:
+        check_campaign(meta)
+        items = search_all()
+    except SiteError as e:
+        meta["fails"] = meta.get("fails", 0) + 1
+        meta["last_error"], meta["last_error_at"] = str(e), now
+        print(f"Erreur : {e}", file=sys.stderr)
+        if meta["fails"] == FAILS_BEFORE_ALERT:
+            send(f"⚠️ <b>Le bot n'arrive plus à lire le site du CROUS</b> "
+                 f"({meta['fails']} passages ratés d'affilée).\n{e}\n\n"
+                 "Je continue d'essayer et je te préviens dès que ça remarche. "
+                 "En attendant, va voir le site toi-même de temps en temps.")
+        if "/tout" in cmds:
+            send("📋 Impossible de lire le site du CROUS pour l'instant. Je réessaie au prochain passage.")
+        if "/statut" in cmds:
+            cmd_statut(meta, None)
+        save_state(state)
+        return
+
+    if meta.get("fails", 0) >= FAILS_BEFORE_ALERT:
+        send("✅ <b>C'est reparti</b> : le bot arrive de nouveau à lire le site du CROUS.")
+    meta["fails"], meta["last_ok"], meta["unexpected"] = 0, now, 0
+
+    new_known, sent = {}, 0
     for it in items:
         key = str(it["id"])
-        old = state.get(key)
-        if old and (old["status"] == "notified" or now - old["checked"] < RECHECK_HOURS * 3600):
-            new_state[key] = old
+        old = known.get(key) or {}
+        st = old.get("status")
+        due = now - old.get("checked", 0) >= RECHECK_HOURS * 3600
+        remind_due = (st in ALERT_STATUSES and old.get("reminders", 0) < MAX_REMINDERS
+                      and now - max(old.get("notified_at", 0), old.get("last_reminder", 0))
+                      >= REMIND_HOURS * 3600)
+        # Rien à faire : déjà signalé (pas encore l'heure du rappel) ou refusé récemment.
+        if old and not remind_due and (st in ALERT_STATUSES or (st == "none" and not due)):
+            new_known[key] = old
             continue
-        match = check_dates(it)
-        if match:
-            send(format_item(it, match))
-            sent += 1
-            new_state[key] = {"status": "notified", "checked": now}
-            time.sleep(1)
-        else:
-            new_state[key] = {"status": "nodate", "checked": now}
 
+        status, detail = check_dates(it)
+        if status == "error" and st in ALERT_STATUSES:
+            new_known[key] = old  # déjà signalé : on réessaiera le rappel au prochain passage
+            continue
+        entry = {"status": status, "checked": now, "detail": detail,
+                 "notified_at": old.get("notified_at", 0), "reminders": old.get("reminders", 0),
+                 "last_reminder": old.get("last_reminder", 0)}
+        if status in ALERT_STATUSES:
+            if st in ALERT_STATUSES:  # rappel
+                send(describe(it, status, detail,
+                              f"🔁 <b>Rappel : toujours libre</b> (signalé le {fmt_time(old['notified_at'])})"))
+                entry["reminders"] += 1
+                entry["last_reminder"] = now
+            else:
+                send(describe(it, status, detail, TITLES[status]))
+                entry["notified_at"], entry["reminders"] = now, 0
+            sent += 1
+        elif status == "error":
+            if not old.get("error_sent"):
+                send(describe(it, status, None, TITLES["error"]))
+                sent += 1
+            entry["error_sent"] = True
+            entry["checked"] = 0  # on revérifie dès le prochain passage
+        new_known[key] = entry
+
+    state["items"] = new_known
+    meta["n_compatible"] = sum(1 for v in new_known.values() if v["status"] in ALERT_STATUSES)
     print(f"{len(items)} logements disponibles en IDF, {sent} alerte(s) envoyée(s).")
-    # Un logement qui disparaît puis revient sera revérifié (et re-notifié s'il convient).
-    STATE_FILE.write_text(json.dumps(new_state, indent=1, sort_keys=True))
+
+    if "/tout" in cmds:
+        cmd_tout(items, new_known, now)
+    if "/statut" in cmds:
+        cmd_statut(meta, len(items))
+
+    # Résumé quotidien
+    pnow = paris_now()
+    today = pnow.date().isoformat()
+    meta.setdefault("day", today)
+    if meta["day"] != today:
+        meta["day"], meta["runs_today"] = today, 0
+    meta["runs_today"] = meta.get("runs_today", 0) + 1
+    if pnow.hour >= SUMMARY_HOUR and meta.get("last_summary") != today:
+        send("🌙 <b>Résumé du jour</b>\n"
+             f"Bot OK : {meta['runs_today']} passages aujourd'hui.\n"
+             f"Logements libres en Île-de-France : {len(items)}\n"
+             f"Compatibles avec tes dates : {meta['n_compatible']}\n"
+             "Envoie /tout pour la liste complète.")
+        meta["last_summary"] = today
+
+    save_state(state)
+
+
+def run():
+    state_before = STATE_FILE.read_text() if STATE_FILE.exists() else None
+    try:
+        main()
+    except Exception as e:  # filet de sécurité : on note l'erreur sans perdre la mémoire
+        traceback.print_exc()
+        # On garde la mémoire d'avant, et on ne te prévient qu'une fois (pas à chaque passage).
+        state = json.loads(state_before) if state_before else {"meta": {}, "items": {}}
+        if isinstance(state, dict) and "meta" in state:
+            state["meta"]["unexpected"] = state["meta"].get("unexpected", 0) + 1
+            state["meta"]["last_error"] = f"erreur inattendue {e.__class__.__name__}: {str(e)[:150]}"
+            state["meta"]["last_error_at"] = now_ts()
+            if state["meta"]["unexpected"] == FAILS_BEFORE_ALERT:
+                try:
+                    send(f"⚠️ Le bot rencontre une erreur inattendue ({e.__class__.__name__}) "
+                         f"depuis {FAILS_BEFORE_ALERT} passages. Il continue d'essayer. "
+                         "Montre ce message à Claude.")
+                except Exception:
+                    pass
+            save_state(state)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except requests.RequestException as e:
-        print(f"Erreur réseau : {e}", file=sys.stderr)
-        sys.exit(1)
+    run()
