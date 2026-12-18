@@ -1,13 +1,13 @@
 """
-Bot d'alerte CROUS -> Telegram (Île-de-France, stage chez Ipsos)
+Bot d'alerte CROUS -> Telegram (Île-de-France)
 
 Toutes les 5 minutes :
   1. regarde les logements CROUS disponibles en Île-de-France (Paris, Créteil, Versailles) ;
   2. pour chaque nouveau logement, vérifie sur le site du CROUS s'il est libre pour tes dates
-     (entrée entre le 15 février et le 1er avril 2027, sortie le 31 août 2027).
+     (dates réglées plus bas).
      C'est la même vérification que le bouton « Vérifier les disponibilités » et elle
      ne demande AUCUNE connexion : ton compte MesServices n'est jamais utilisé ;
-  3. si c'est bon, t'envoie un message Telegram avec le loyer, les dates et le trajet jusqu'à Ipsos.
+  3. si c'est bon, t'envoie un message Telegram avec le loyer, les dates et le trajet.
 
 Variables d'environnement :
   TELEGRAM_TOKEN    token du bot donné par @BotFather
@@ -26,7 +26,7 @@ import requests
 
 # ---------------- RÉGLAGES ----------------
 TOOL_ID = 48                          # campagne « Mon logement pour cette année 2026-2027 »
-IPSOS = (48.8336, 2.3505)             # 35 rue du Val de Marne, 75013 (lat, lon)
+DESTINATION = (48.8336, 2.3505)       # point d'arrivée du trajet (lat, lon)
 BUDGET_EUR = 600                      # au-dessus : prévenu quand même, avec ⚠️
 # Dates d'entrée testées, de la plus tôt à la plus tard. La 1re qui marche est retenue.
 ARRIVAL_DATES = ["2027-02-15", "2027-03-01", "2027-03-15", "2027-04-01"]
@@ -105,24 +105,25 @@ def check_dates(item):
 def fr_date(iso):
     mois = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
     d = date.fromisoformat(iso)
-    return f"{d.day} {mois[d.month - 1]} {d.year}"
+    jour = "1er" if d.day == 1 else str(d.day)
+    return f"{jour} {mois[d.month - 1]} {d.year}"
 
 
 def format_item(item, match):
     mode, arr, dep = match
     res = item.get("residence") or {}
     loc = res.get("location") or {}
-    d = distance_km(IPSOS, (loc["lat"], loc["lon"]))
+    d = distance_km(DESTINATION, (loc["lat"], loc["lon"]))
     rents = {m.get("type"): (m.get("rent") or {}).get("min") for m in item.get("occupationModes", [])}
     rent = rents.get(mode)
     rent_txt = f"{rent / 100:.0f} € / mois ({OCCUPATION.get(mode, mode)})" if rent else "loyer non indiqué"
     budget_warn = f"\n⚠️ Au-dessus de ton budget de {BUDGET_EUR} €" if rent and rent / 100 > BUDGET_EUR else ""
-    date_warn = "" if arr <= IDEAL_LAST_ARRIVAL else "\n⚠️ Entrée plus tardive que ton début de stage (1er mars)"
+    date_warn = "" if arr <= IDEAL_LAST_ARRIVAL else f"\n⚠️ Entrée après le {fr_date(IDEAL_LAST_ARRIVAL)}"
     area = (item.get("area") or {}).get("min", "?")
     crous = (res.get("entity") or {}).get("name", "?")
     url = f"{BASE}/tools/{TOOL_ID}/accommodations/{item['id']}"
     itin = (f"https://www.google.com/maps/dir/?api=1&origin={loc['lat']},{loc['lon']}"
-            f"&destination=35+rue+du+Val+de+Marne+75013+Paris&travelmode=transit")
+            f"&destination={DESTINATION[0]},{DESTINATION[1]}&travelmode=transit")
     return (
         f"🏠 <b>Logement CROUS libre pour tes dates !</b>\n"
         f"<b>{item.get('label', '?')}</b> – {res.get('label', '?')} (CROUS {crous})\n"
@@ -130,7 +131,7 @@ def format_item(item, match):
         f"📅 Du {fr_date(arr)} au {fr_date(dep)}{date_warn}\n"
         f"💶 {rent_txt}{budget_warn}\n"
         f"📐 {area} m²\n"
-        f"🚇 ≈ {estimate_minutes(d)} min jusqu'à Ipsos (estimation, {d:.1f} km)\n\n"
+        f"🚇 ≈ {estimate_minutes(d)} min de trajet (estimation, {d:.1f} km)\n\n"
         f"👉 <a href=\"{url}\">Réserver sur le CROUS</a>\n"
         f"🗺️ <a href=\"{itin}\">Vrai trajet sur Google Maps</a>"
     )
@@ -147,7 +148,7 @@ def send(text):
 def main():
     if os.environ.get("TEST_MESSAGE") == "1":
         send("✅ Ton bot CROUS est bien branché. Tu recevras un message ici dès qu'un logement "
-             "en Île-de-France est libre pour tes dates de stage.")
+             "en Île-de-France est libre pour tes dates.")
         print("Message de test envoyé.")
         return
 
