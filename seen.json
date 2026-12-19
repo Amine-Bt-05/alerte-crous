@@ -1,7 +1,11 @@
 {
  "items": {
   "2542": {
-   "checked": 1797626057.182956,
+   "checked": 1797647735.924719,
+   "detail": null,
+   "last_reminder": 0,
+   "notified_at": 0,
+   "reminders": 0,
    "status": "none"
   },
   "3006": {
@@ -21,10 +25,10 @@
   "campaign_sig": "48|True|2027-08-31 00:00:00",
   "day": "2026-12-19",
   "fails": 0,
-  "last_ok": 1797647459.319912,
+  "last_ok": 1797647735.924719,
   "last_summary": "2026-12-18",
   "n_compatible": 1,
-  "runs_today": 44,
+  "runs_today": 45,
   "tg_offset": 904529133,
   "unexpected": 0
  }
