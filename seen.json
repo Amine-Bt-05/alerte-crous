@@ -5,10 +5,15 @@
    "status": "none"
   },
   "3006": {
-   "checked": 1797626057.182956,
-   "detail": null,
+   "checked": 1797640554.889116,
+   "detail": {
+    "arr": "2027-02-15",
+    "dep": "2027-08-31",
+    "mode": "house_sharing"
+   },
+   "last_reminder": 1797640554.889116,
    "notified_at": 1797626057.182956,
-   "reminders": 0,
+   "reminders": 1,
    "status": "ok"
   }
  },
@@ -16,10 +21,10 @@
   "campaign_sig": "48|True|2027-08-31 00:00:00",
   "day": "2026-12-19",
   "fails": 0,
-  "last_ok": 1797640258.968016,
+  "last_ok": 1797640554.889116,
   "last_summary": "2026-12-18",
   "n_compatible": 1,
-  "runs_today": 20,
+  "runs_today": 21,
   "tg_offset": 904529133,
   "unexpected": 0
  }
