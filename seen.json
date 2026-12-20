@@ -47,10 +47,10 @@
   "fails": 0,
   "last_error": "ARPEJ : RetryError",
   "last_error_at": 1797780336.304797,
-  "last_ok": 1797780935.160459,
+  "last_ok": 1797781256.005053,
   "last_summary": "2026-12-19",
   "n_compatible": 1,
-  "runs_today": 203,
+  "runs_today": 204,
   "tg_offset": 904529142,
   "unexpected": 0
  }
