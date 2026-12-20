@@ -77,7 +77,8 @@ session.mount("https://", HTTPAdapter(max_retries=_retry))
 
 arpej_session = requests.Session()
 arpej_session.headers.update({"User-Agent": "Mozilla/5.0 (alerte-logement perso)", "Accept": "text/html"})
-arpej_session.mount("https://", HTTPAdapter(max_retries=_retry))
+arpej_session.mount("https://", HTTPAdapter(max_retries=Retry(
+    total=2, backoff_factor=1, status_forcelist=[429, 502, 503, 504], allowed_methods=["GET"])))
 
 
 class SiteError(Exception):
@@ -441,26 +442,38 @@ def arpej_scan():
         m = re.search(r'href="/residences/(\d+)"[^>]*>\s*R\S*server', rest)
         if not watch or watch[1] > ARPEJ_MAX_MIN or not m:
             continue
-        rid = m.group(1)
+        rid, nb_total = m.group(1), re.search(r'R\S*server\s*\((\d+)\)', rest)
         reserved = "🔓" in city
-        res_page = arpej_get(f"/residences/{rid}")
-        months = sorted({(int(y), int(mo)) for _, mo, y in _MONTH.findall(res_page)})
-        for y, mo in months:
-            off_page = arpej_get(f"/residences/{rid}/offers?month={mo:02d}&year={y}")
-            for typ, nb, avail, rent in parse_offers(off_page):
-                offers.append({
-                    "key": f"{rid}-{y}-{mo}-{avail}", "rid": rid, "avail": avail,
-                    "name": html.unescape(name).replace("Résidence ", "").strip(),
-                    "place": watch[0], "minutes": watch[1], "reserved": reserved,
-                    "type": " ".join(typ.split()), "nb": int(nb), "year": y, "month": mo,
-                    "rent": html.unescape(rent or "").strip() or "loyer non indiqué",
-                })
+        base = {"rid": rid, "name": html.unescape(name).replace("Résidence ", "").strip(),
+                "place": watch[0], "minutes": watch[1], "reserved": reserved}
+        try:  # une page cassée chez ARPEJ ne doit pas bloquer les autres résidences
+            res_page = arpej_get(f"/residences/{rid}")
+            months = sorted({(int(y), int(mo)) for _, mo, y in _MONTH.findall(res_page)})
+        except requests.RequestException:
+            months = []
+        for y, mo in months or [(None, None)]:
+            parsed = []
+            if y is not None:
+                try:
+                    parsed = parse_offers(arpej_get(f"/residences/{rid}/offers?month={mo:02d}&year={y}"))
+                except requests.RequestException:
+                    parsed = []
+            if not parsed:  # détail illisible : on signale quand même la place
+                offers.append({**base, "key": f"{rid}-{y}-{mo}-x", "type": "détails illisibles sur le site d'ARPEJ",
+                               "nb": int(nb_total.group(1)) if nb_total else 1, "year": y, "month": mo,
+                               "rent": "voir sur le site"})
+            for typ, nb, avail, rent in parsed:
+                offers.append({**base, "key": f"{rid}-{y}-{mo}-{avail}",
+                               "type": " ".join(typ.split()), "nb": int(nb), "year": y, "month": mo,
+                               "rent": html.unescape(rent or "").strip() or "loyer non indiqué"})
     return offers
 
 
 def arpej_line(o):
-    mois = f"{MOIS[o['month'] - 1]} {o['year']}"
-    if (o["year"], o["month"]) in GOOD_MONTHS:
+    mois = f"{MOIS[o['month'] - 1]} {o['year']}" if o["month"] else "?"
+    if not o["month"]:
+        when = "❓ mois d'entrée non lisible, regarde sur le site"
+    elif (o["year"], o["month"]) in GOOD_MONTHS:
         when = f"✅ entrée {mois}"
     elif (o["year"], o["month"]) < min(GOOD_MONTHS):
         when = f"⚠️ entrée {mois} (tu paierais avant ton stage)"
