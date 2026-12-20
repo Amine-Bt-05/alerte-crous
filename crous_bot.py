@@ -56,7 +56,7 @@ OCCUPATION = {"alone": "seul", "couple": "couple", "house_sharing": "colocation"
 HELP = (
     "🤖 <b>Commandes</b>\n"
     "/tout : tous les logements CROUS libres en Île-de-France avec leurs dates vérifiées, "
-    "et les places ARPEJ libres près d'Ipsos\n"
+    "et les places ARPEJ libres à moins de 1 h 30 d'Ipsos\n"
     "/statut : état du bot (dernier passage, erreurs)\n"
     "/aide : cette liste\n\n"
     "Je lis tes commandes à chaque passage : la réponse arrive en 5 à 15 min."
@@ -364,19 +364,45 @@ def save_state(state):
 
 # ---------------- ARPEJ (résidences étudiantes) ----------------
 ARPEJ = "https://ibail.arpej.fr"
-# Résidences surveillées : morceau du nom -> (lieu, trajet estimé en minutes)
-ARPEJ_WATCH = {
-    "scipion": ("Paris 5e", 10),
-    "porte d'italie": ("Le Kremlin-Bicêtre", 20),
-    "nicolas appert": ("Ivry-sur-Seine", 25),
-    "gennes (villejuif)": ("Villejuif", 25),
-    "du parc": ("Charenton-le-Pont", 30),
-    "volti": ("Cachan", 35),
-    "bords de seine": ("Alfortville", 35),
-    "eole": ("Paris 19e", 45),
-    "danielle casanova": ("Paris 18e", 45),
-    "belle epine": ("Thiais", 45),
+# Trajet estimé (minutes) jusqu'à Ipsos selon la ville de la résidence.
+# Le bot surveille toutes les résidences ARPEJ d'Île-de-France à moins de ARPEJ_MAX_MIN.
+ARPEJ_MAX_MIN = 90
+PARIS_ARR_MIN = {5: 10, 13: 10, 14: 15, 6: 20, 12: 25, 15: 25, 4: 20, 11: 30,
+                 18: 45, 19: 45, 20: 40, 17: 40, 16: 40}
+CITY_MIN = {
+    "kremlin": 20, "ivry": 25, "villejuif": 25, "charenton": 30, "saint mande": 35,
+    "cachan": 35, "alfortville": 35, "vincennes": 35, "creteil": 40, "joinville": 40,
+    "fresnes": 45, "thiais": 45, "bonneuil": 50, "valenton": 55,
+    "montreuil": 40, "saint-ouen": 40, "saint ouen": 40, "saint-denis": 45, "saint denis": 45,
+    "aubervilliers": 45, "noisy le sec": 50, "neuilly-plaisance": 55, "pierrefitte": 55,
+    "neuilly-sur-seine": 40, "meudon": 45, "suresnes": 50, "nanterre": 50, "courbevoie": 50,
+    "gennevilliers": 55, "garenne colombes": 55, "colombes": 55,
+    "massy": 45, "evry": 60, "palaiseau": 70,
+    "velizy": 50, "vesinet": 55, "guyancourt": 65, "port-marly": 70, "voisins": 70,
+    "bois-d'arcy": 75, "mantes": 100,
+    "noisiel": 50, "champs-sur-marne": 50, "cesson": 70,
+    "bezons": 60, "eaubonne": 65, "cergy": 85,
 }
+IDF_DEPTS = ("75", "77", "78", "91", "92", "93", "94", "95")
+
+
+def arpej_minutes(city):
+    """(lieu lisible, minutes estimées) ou None si hors Île-de-France."""
+    city = html.unescape(city).replace("🔓", "").strip()
+    cp = re.match(r"(\d{5})", city)
+    if not cp or not cp.group(1).startswith(IDF_DEPTS):
+        return None
+    place = " ".join(city[5:].split()).title()
+    if cp.group(1).startswith("75"):
+        arr = int(cp.group(1)[3:])
+        return f"Paris {arr}e", PARIS_ARR_MIN.get(arr, 35)
+    low = city.lower().replace("é", "e").replace("è", "e")
+    for k, v in CITY_MIN.items():
+        if k in low:
+            return place, v
+    return place, 75  # ville inconnue d'Île-de-France : estimation prudente
+
+
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
         "septembre", "octobre", "novembre", "décembre"]
 GOOD_MONTHS = {(2027, 2), (2027, 3)}     # entrée idéale
@@ -411,10 +437,9 @@ def arpej_scan():
     page = arpej_get("/residences")
     offers = []
     for url, name, city, rest in _BLOCK.findall(page):
-        low = html.unescape(name).lower()
-        watch = next((v for k, v in ARPEJ_WATCH.items() if k in low), None)
+        watch = arpej_minutes(city)
         m = re.search(r'href="/residences/(\d+)"[^>]*>\s*R\S*server', rest)
-        if not watch or not m:
+        if not watch or watch[1] > ARPEJ_MAX_MIN or not m:
             continue
         rid = m.group(1)
         reserved = "🔓" in city
@@ -492,9 +517,8 @@ def main():
         if arpej_offers is None:
             send("🏢 ARPEJ : site illisible pour l'instant, je réessaie au prochain passage.")
         elif not arpej_offers:
-            send("🏢 <b>ARPEJ</b> : aucune place libre dans les résidences surveillées "
-                 "(Scipion, Porte d'Italie, Nicolas Appert, Villejuif, Charenton, Cachan, "
-                 "Alfortville, Éole, Danielle Casanova, Thiais).")
+            send("🏢 <b>ARPEJ</b> : aucune place libre dans les résidences d'Île-de-France "
+                 f"à moins de {ARPEJ_MAX_MIN} min d'Ipsos.")
         else:
             send("🏢 <b>ARPEJ : places libres</b>\n\n" + "\n\n".join(arpej_line(o) for o in arpej_offers))
 
@@ -582,7 +606,7 @@ def main():
              f"Bot OK : {meta['runs_today']} passages aujourd'hui.\n"
              f"Logements libres en Île-de-France : {len(items)}\n"
              f"Compatibles avec tes dates : {meta['n_compatible']}\n"
-             f"Places ARPEJ libres près d'Ipsos : {len(state.get('arpej', {}))}\n"
+             f"Places ARPEJ libres (< 1 h 30 d'Ipsos) : {len(state.get('arpej', {}))}\n"
              "Envoie /tout pour la liste complète.")
         meta["last_summary"] = today
 
