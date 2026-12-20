@@ -2,7 +2,7 @@
 Bot d'alerte CROUS -> Telegram (Île-de-France)
 
 À chaque passage (toutes les 5 à 15 min, lancé par GitHub) :
-  1. lit tes commandes Telegram (/tout, /statut, /aide) et y répond ;
+  1. lit tes commandes Telegram (/crous, /arpej, /statut, /aide) et y répond ;
   2. vérifie que la campagne CROUS surveillée est toujours la bonne ;
   3. regarde les logements CROUS disponibles en Île-de-France ;
   4. vérifie les dates de chaque nouveau logement (même vérification que le bouton
@@ -55,8 +55,8 @@ BASE = "https://trouverunlogement.lescrous.fr"
 OCCUPATION = {"alone": "seul", "couple": "couple", "house_sharing": "colocation"}
 HELP = (
     "🤖 <b>Commandes</b>\n"
-    "/tout : tous les logements CROUS libres en Île-de-France avec leurs dates vérifiées, "
-    "et les places ARPEJ libres à moins de 1 h 30 d'Ipsos\n"
+    "/crous : tous les logements CROUS libres en Île-de-France, avec leurs dates vérifiées\n"
+    "/arpej : les places ARPEJ libres à moins de 1 h 30 d'Ipsos, sans code d'accès\n"
     "/statut : état du bot (dernier passage, erreurs)\n"
     "/aide : cette liste\n\n"
     "Je lis tes commandes à chaque passage : la réponse arrive en 5 à 15 min."
@@ -287,7 +287,8 @@ def describe(item, status, detail, title):
     rents = {m.get("type"): (m.get("rent") or {}).get("min") for m in item.get("occupationModes", [])}
     mode = (detail or {}).get("mode") or next(iter(rents), "alone")
     rent = rents.get(mode)
-    e = html.escape
+    def e(x):
+        return html.escape(x, quote=False)
     lines = [title,
              f"<b>{e(str(item.get('label', '?')))}</b> – {e(str(res.get('label', '?')))} "
              f"(CROUS {e(str((res.get('entity') or {}).get('name', '?')))})",
@@ -325,7 +326,7 @@ ALERT_STATUSES = ("ok", "late", "almost")
 
 
 # ---------------- Commandes ----------------
-def cmd_tout(items, known, now):
+def cmd_crous(items, known, now):
     if not items:
         send("📋 Aucun logement CROUS libre en Île-de-France en ce moment.")
         return
@@ -344,8 +345,8 @@ def cmd_tout(items, known, now):
         rent = f" · {min(rents) / 100:.0f} €" if rents else ""
         url = f"{BASE}/tools/{TOOL_ID}/accommodations/{it['id']}"
         rows.append((list(ICON).index(status),
-                     f"{ICON[status]} <a href=\"{url}\">{html.escape(str(it.get('label', '?')))} – "
-                     f"{html.escape(str(res.get('label', '?')))}</a>"
+                     f"{ICON[status]} <a href=\"{url}\">{html.escape(str(it.get('label', '?')), quote=False)} – "
+                     f"{html.escape(str(res.get('label', '?')), quote=False)}</a>"
                      f"{rent}{dates}"))
     rows.sort()
     send("📋 <b>Logements CROUS libres en Île-de-France</b>\n"
@@ -479,6 +480,8 @@ def arpej_scan():
             continue
         rid, nb_total = m.group(1), re.search(r'R\S*server\s*\((\d+)\)', rest)
         reserved = "🔓" in city
+        if reserved:  # résidence réservée aux partenaires (code d'accès) : ignorée
+            continue
         base = {"rid": rid, "name": html.unescape(name).replace("Résidence ", "").strip(),
                 "place": watch[0], "minutes": watch[1], "reserved": reserved}
         try:  # une page cassée chez ARPEJ ne doit pas bloquer les autres résidences
@@ -515,7 +518,8 @@ def arpej_line(o):
     else:
         when = f"⚠️ entrée {mois} (après le début de ton stage)"
     lock = "\n🔒 Résidence réservée aux partenaires d'ARPEJ (code d'accès nécessaire)" if o["reserved"] else ""
-    e = html.escape
+    def e(x):
+        return html.escape(x, quote=False)
     return (f"<b>{e(o['name'])}</b> – {e(o['place'])} (≈ {o['minutes']} min d'Ipsos, estimation)\n"
             f"🏠 {e(o['type'])} · {o['nb']} disponible(s)\n💶 {e(o['rent'])}\n📅 {when}{lock}\n"
             f"👉 <a href=\"{ARPEJ}/residences/{o['rid']}\">Déposer mon dossier sur ARPEJ</a>")
@@ -558,18 +562,21 @@ def main():
     meta, known = state["meta"], state["items"]
     now = now_ts()
     cmds = read_commands(meta)
-    if "/aide" in cmds or "/start" in cmds or "/help" in cmds:
+    known_cmds = {"/crous", "/arpej", "/statut", "/aide", "/start", "/help"}
+    if "/aide" in cmds or "/start" in cmds or "/help" in cmds or any(c not in known_cmds for c in cmds):
         send(HELP)
 
     arpej_offers = arpej_check(state, now)
-    if "/tout" in cmds:
+    if "/arpej" in cmds:
         if arpej_offers is None:
             send("🏢 ARPEJ : site illisible pour l'instant, je réessaie au prochain passage.")
         elif not arpej_offers:
             send("🏢 <b>ARPEJ</b> : aucune place libre dans les résidences d'Île-de-France "
-                 f"à moins de {ARPEJ_MAX_MIN} min d'Ipsos.")
+                 f"à moins de {ARPEJ_MAX_MIN} min d'Ipsos et sans code d'accès.")
         else:
-            send("🏢 <b>ARPEJ : places libres</b>\n\n" + "\n\n".join(arpej_line(o) for o in arpej_offers))
+            ordered = sorted(arpej_offers, key=lambda o: (o["minutes"], o["name"], o["year"] or 0, o["month"] or 0))
+            send("🏢 <b>ARPEJ : places libres sans code d'accès</b> (de la plus proche à la plus loin)\n\n"
+                 + "\n\n".join(arpej_line(o) for o in ordered))
 
     items = None
     try:
@@ -584,7 +591,7 @@ def main():
                  f"({meta['fails']} passages ratés d'affilée).\n{e}\n\n"
                  "Je continue d'essayer et je te préviens dès que ça remarche. "
                  "En attendant, va voir le site toi-même de temps en temps.")
-        if "/tout" in cmds:
+        if "/crous" in cmds:
             send("📋 Impossible de lire le site du CROUS pour l'instant. Je réessaie au prochain passage.")
         if "/statut" in cmds:
             cmd_statut(meta, None)
@@ -638,8 +645,8 @@ def main():
     meta["n_compatible"] = sum(1 for v in new_known.values() if v["status"] in ALERT_STATUSES)
     print(f"{len(items)} logements disponibles en IDF, {sent} alerte(s) envoyée(s).")
 
-    if "/tout" in cmds:
-        cmd_tout(items, new_known, now)
+    if "/crous" in cmds:
+        cmd_crous(items, new_known, now)
     if "/statut" in cmds:
         cmd_statut(meta, len(items))
 
@@ -656,7 +663,7 @@ def main():
              f"Logements libres en Île-de-France : {len(items)}\n"
              f"Compatibles avec tes dates : {meta['n_compatible']}\n"
              f"Places ARPEJ libres à moins de 1 h 30 d'Ipsos : {len(state.get('arpej', {}))}\n"
-             "Envoie /tout pour la liste complète.")
+             "Envoie /crous ou /arpej pour les listes complètes.")
         meta["last_summary"] = today
 
     save_state(state)
