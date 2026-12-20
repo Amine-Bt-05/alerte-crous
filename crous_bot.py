@@ -17,9 +17,11 @@ Variables d'environnement :
   TELEGRAM_CHAT_ID  ton identifiant de chat Telegram
   TEST_MESSAGE=1    (optionnel) envoie juste un message de test
 """
+import html
 import json
 import math
 import os
+import re
 import sys
 import time
 import traceback
@@ -53,7 +55,8 @@ BASE = "https://trouverunlogement.lescrous.fr"
 OCCUPATION = {"alone": "seul", "couple": "couple", "house_sharing": "colocation"}
 HELP = (
     "🤖 <b>Commandes</b>\n"
-    "/tout : tous les logements libres en Île-de-France maintenant, avec leurs dates vérifiées\n"
+    "/tout : tous les logements CROUS libres en Île-de-France avec leurs dates vérifiées, "
+    "et les places ARPEJ libres près d'Ipsos\n"
     "/statut : état du bot (dernier passage, erreurs)\n"
     "/aide : cette liste\n\n"
     "Je lis tes commandes à chaque passage : la réponse arrive en 5 à 15 min."
@@ -70,6 +73,11 @@ session.headers.update({
 _retry = Retry(total=3, backoff_factor=2, status_forcelist=[429, 500, 502, 503, 504],
                allowed_methods=["GET", "POST"])
 session.mount("https://", HTTPAdapter(max_retries=_retry))
+
+
+arpej_session = requests.Session()
+arpej_session.headers.update({"User-Agent": "Mozilla/5.0 (alerte-logement perso)", "Accept": "text/html"})
+arpej_session.mount("https://", HTTPAdapter(max_retries=_retry))
 
 
 class SiteError(Exception):
@@ -354,6 +362,119 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state, indent=1, sort_keys=True))
 
 
+# ---------------- ARPEJ (résidences étudiantes) ----------------
+ARPEJ = "https://ibail.arpej.fr"
+# Résidences surveillées : morceau du nom -> (lieu, trajet estimé en minutes)
+ARPEJ_WATCH = {
+    "scipion": ("Paris 5e", 10),
+    "porte d'italie": ("Le Kremlin-Bicêtre", 20),
+    "nicolas appert": ("Ivry-sur-Seine", 25),
+    "gennes (villejuif)": ("Villejuif", 25),
+    "du parc": ("Charenton-le-Pont", 30),
+    "volti": ("Cachan", 35),
+    "bords de seine": ("Alfortville", 35),
+    "eole": ("Paris 19e", 45),
+    "danielle casanova": ("Paris 18e", 45),
+    "belle epine": ("Thiais", 45),
+}
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+        "septembre", "octobre", "novembre", "décembre"]
+GOOD_MONTHS = {(2027, 2), (2027, 3)}     # entrée idéale
+_BLOCK = re.compile(r'<h3[^>]*>\s*<a[^>]*href="([^"]*)"[^>]*>([^<]+)</a>\s*</h3>\s*'
+                    r'<p[^>]*>([^<]*)</p>(.*?)(?=<h3|<h2|$)', re.S)
+_MONTH = re.compile(r'href="/residences/(\d+)/offers\?month=(\d+)&amp;year=(\d+)"')
+
+
+
+def parse_offers(page):
+    """Découpe la page des offres d'un mois : (type, nb, availability_id, loyer)."""
+    out = []
+    for chunk in page.split("<h3")[1:]:
+        typ = re.search(r'>([^<]+)</h3>', chunk)
+        nb = re.search(r'(\d+)\s+disponible', chunk)
+        av = re.search(r'availability_id=(\d+)', chunk)
+        rent = re.search(r'Loyer TTC :</dt>\s*<dd[^>]*>([^<]+)</dd>', chunk)
+        if typ and nb and av:
+            out.append((typ.group(1), nb.group(1), av.group(1), rent.group(1) if rent else ""))
+    return out
+
+
+def arpej_get(path):
+    r = arpej_session.get(ARPEJ + path, timeout=30)
+    r.raise_for_status()
+    time.sleep(1)
+    return r.text
+
+
+def arpej_scan():
+    """Renvoie la liste des offres libres dans les résidences surveillées."""
+    page = arpej_get("/residences")
+    offers = []
+    for url, name, city, rest in _BLOCK.findall(page):
+        low = html.unescape(name).lower()
+        watch = next((v for k, v in ARPEJ_WATCH.items() if k in low), None)
+        m = re.search(r'href="/residences/(\d+)"[^>]*>\s*R\S*server', rest)
+        if not watch or not m:
+            continue
+        rid = m.group(1)
+        reserved = "🔓" in city
+        res_page = arpej_get(f"/residences/{rid}")
+        months = sorted({(int(y), int(mo)) for _, mo, y in _MONTH.findall(res_page)})
+        for y, mo in months:
+            off_page = arpej_get(f"/residences/{rid}/offers?month={mo:02d}&year={y}")
+            for typ, nb, avail, rent in parse_offers(off_page):
+                offers.append({
+                    "key": f"{rid}-{y}-{mo}-{avail}", "rid": rid, "avail": avail,
+                    "name": html.unescape(name).replace("Résidence ", "").strip(),
+                    "place": watch[0], "minutes": watch[1], "reserved": reserved,
+                    "type": " ".join(typ.split()), "nb": int(nb), "year": y, "month": mo,
+                    "rent": html.unescape(rent or "").strip() or "loyer non indiqué",
+                })
+    return offers
+
+
+def arpej_line(o):
+    mois = f"{MOIS[o['month'] - 1]} {o['year']}"
+    if (o["year"], o["month"]) in GOOD_MONTHS:
+        when = f"✅ entrée {mois}"
+    elif (o["year"], o["month"]) < min(GOOD_MONTHS):
+        when = f"⚠️ entrée {mois} (tu paierais avant ton stage)"
+    else:
+        when = f"⚠️ entrée {mois} (après le début de ton stage)"
+    lock = "\n🔒 Résidence réservée aux partenaires d'ARPEJ (code d'accès nécessaire)" if o["reserved"] else ""
+    return (f"<b>{o['name']}</b> – {o['place']} (≈ {o['minutes']} min d'Ipsos, estimation)\n"
+            f"🏠 {o['type']} · {o['nb']} disponible(s)\n💶 {o['rent']}\n📅 {when}{lock}\n"
+            f"👉 <a href=\"{ARPEJ}/residences/{o['rid']}\">Déposer mon dossier sur ARPEJ</a>")
+
+
+def arpej_check(state, now):
+    """Alerte sur chaque nouvelle offre ARPEJ. Renvoie les offres actuelles (ou None si erreur)."""
+    meta = state["meta"]
+    seen = state.setdefault("arpej", {})
+    try:
+        offers = arpej_scan()
+    except Exception as e:  # ARPEJ en panne : on ne bloque pas le reste du bot
+        meta["arpej_fails"] = meta.get("arpej_fails", 0) + 1
+        meta["last_error"], meta["last_error_at"] = f"ARPEJ : {e.__class__.__name__}", now
+        print(f"Erreur ARPEJ : {e}", file=sys.stderr)
+        if meta["arpej_fails"] == FAILS_BEFORE_ALERT:
+            send("⚠️ Le bot n'arrive plus à lire le site d'ARPEJ. "
+                 "La surveillance du CROUS continue. Je te préviens dès que ARPEJ remarche.")
+        return None
+    if meta.get("arpej_fails", 0) >= FAILS_BEFORE_ALERT:
+        send("✅ Le bot arrive de nouveau à lire le site d'ARPEJ.")
+    meta["arpej_fails"] = 0
+    new_seen = {}
+    for o in offers:
+        if o["key"] not in seen:
+            send("🏢 <b>Place libre chez ARPEJ !</b>\n" + arpej_line(o))
+            time.sleep(1)
+        new_seen[o["key"]] = seen.get(o["key"], now)
+    state["arpej"] = new_seen  # une offre qui disparaît puis revient sera re-signalée
+    print(f"ARPEJ : {len(offers)} offre(s) dans les résidences surveillées.")
+    return offers
+
+
 def main():
     if os.environ.get("TEST_MESSAGE") == "1":
         send("✅ Ton bot CROUS est bien branché.\n\n" + HELP)
@@ -365,6 +486,17 @@ def main():
     cmds = read_commands(meta)
     if "/aide" in cmds or "/start" in cmds or "/help" in cmds:
         send(HELP)
+
+    arpej_offers = arpej_check(state, now)
+    if "/tout" in cmds:
+        if arpej_offers is None:
+            send("🏢 ARPEJ : site illisible pour l'instant, je réessaie au prochain passage.")
+        elif not arpej_offers:
+            send("🏢 <b>ARPEJ</b> : aucune place libre dans les résidences surveillées "
+                 "(Scipion, Porte d'Italie, Nicolas Appert, Villejuif, Charenton, Cachan, "
+                 "Alfortville, Éole, Danielle Casanova, Thiais).")
+        else:
+            send("🏢 <b>ARPEJ : places libres</b>\n\n" + "\n\n".join(arpej_line(o) for o in arpej_offers))
 
     items = None
     try:
@@ -450,6 +582,7 @@ def main():
              f"Bot OK : {meta['runs_today']} passages aujourd'hui.\n"
              f"Logements libres en Île-de-France : {len(items)}\n"
              f"Compatibles avec tes dates : {meta['n_compatible']}\n"
+             f"Places ARPEJ libres près d'Ipsos : {len(state.get('arpej', {}))}\n"
              "Envoie /tout pour la liste complète.")
         meta["last_summary"] = today
 
