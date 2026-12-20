@@ -25,10 +25,10 @@
   "campaign_sig": "48|True|2027-08-31 00:00:00",
   "day": "2026-12-20",
   "fails": 0,
-  "last_ok": 1797736547.750851,
+  "last_ok": 1797736843.202123,
   "last_summary": "2026-12-19",
   "n_compatible": 1,
-  "runs_today": 53,
+  "runs_today": 54,
   "tg_offset": 904529140,
   "unexpected": 0
  }
