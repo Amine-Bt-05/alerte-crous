@@ -37,14 +37,14 @@
  "meta": {
   "arpej_fails": 0,
   "campaign_sig": "48|True|2027-08-31 00:00:00",
-  "day": "2026-12-20",
+  "day": "2026-12-21",
   "fails": 0,
   "last_error": "erreur inattendue TelegramError: Telegram 404 : Not Found",
   "last_error_at": 1797795985.706313,
-  "last_ok": 1797807333.931628,
+  "last_ok": 1797807670.744253,
   "last_summary": "2026-12-20",
   "n_compatible": 1,
-  "runs_today": 273,
+  "runs_today": 1,
   "tg_offset": 904529154,
   "unexpected": 0
  }
