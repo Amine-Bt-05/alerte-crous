@@ -25,14 +25,16 @@
   }
  },
  "meta": {
-  "arpej_fails": 0,
+  "arpej_fails": 1,
   "campaign_sig": "48|True|2027-08-31 00:00:00",
   "day": "2026-12-20",
   "fails": 0,
-  "last_ok": 1797779742.507818,
+  "last_error": "ARPEJ : RetryError",
+  "last_error_at": 1797780043.053518,
+  "last_ok": 1797780043.053518,
   "last_summary": "2026-12-19",
   "n_compatible": 1,
-  "runs_today": 198,
+  "runs_today": 199,
   "tg_offset": 904529142,
   "unexpected": 0
  }
