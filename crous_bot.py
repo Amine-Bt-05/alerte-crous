@@ -116,11 +116,28 @@ def estimate_minutes(d):
 
 
 # ---------------- Telegram ----------------
+class TelegramError(Exception):
+    pass
+
+
 def tg(method, **data):
+    """Appelle Telegram. Les erreurs ne contiennent JAMAIS le token."""
     token = os.environ["TELEGRAM_TOKEN"]
-    r = requests.post(f"https://api.telegram.org/bot{token}/{method}", data=data, timeout=30)
-    r.raise_for_status()
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/{method}", data=data, timeout=30)
+    except requests.RequestException as e:
+        raise TelegramError(f"Telegram injoignable ({e.__class__.__name__})") from None
+    if r.status_code != 200:
+        try:
+            desc = r.json().get("description", "")
+        except ValueError:
+            desc = ""
+        raise TelegramError(f"Telegram {r.status_code} : {desc[:150]}")
     return r.json()
+
+
+def strip_tags(text):
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
 
 
 def send(text):
@@ -140,7 +157,11 @@ def send(text):
                 tg("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"], text=chunk.strip(),
                    parse_mode="HTML", disable_web_page_preview="true")
                 break
-            except requests.RequestException:
+            except TelegramError as e:
+                if "400" in str(e):  # mise en forme refusée : on renvoie en texte brut
+                    tg("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"],
+                       text=strip_tags(chunk).strip(), disable_web_page_preview="true")
+                    break
                 if attempt == 2:
                     raise
                 time.sleep(3)
@@ -151,7 +172,7 @@ def read_commands(meta):
     """Renvoie la liste des commandes reçues depuis le dernier passage."""
     try:
         res = tg("getUpdates", offset=meta.get("tg_offset", 0), timeout=0)
-    except requests.RequestException:
+    except TelegramError:
         return []
     cmds = []
     for upd in res.get("result", []):
@@ -266,10 +287,11 @@ def describe(item, status, detail, title):
     rents = {m.get("type"): (m.get("rent") or {}).get("min") for m in item.get("occupationModes", [])}
     mode = (detail or {}).get("mode") or next(iter(rents), "alone")
     rent = rents.get(mode)
+    e = html.escape
     lines = [title,
-             f"<b>{item.get('label', '?')}</b> – {res.get('label', '?')} "
-             f"(CROUS {(res.get('entity') or {}).get('name', '?')})",
-             f"📍 {res.get('address', '?')}"]
+             f"<b>{e(str(item.get('label', '?')))}</b> – {e(str(res.get('label', '?')))} "
+             f"(CROUS {e(str((res.get('entity') or {}).get('name', '?')))})",
+             f"📍 {e(str(res.get('address', '?')))}"]
     if detail:
         lines.append(f"📅 Du {fr_date(detail['arr'])} au {fr_date(detail['dep'])}")
     if status == "late":
@@ -322,7 +344,8 @@ def cmd_tout(items, known, now):
         rent = f" · {min(rents) / 100:.0f} €" if rents else ""
         url = f"{BASE}/tools/{TOOL_ID}/accommodations/{it['id']}"
         rows.append((list(ICON).index(status),
-                     f"{ICON[status]} <a href=\"{url}\">{it.get('label', '?')} – {res.get('label', '?')}</a>"
+                     f"{ICON[status]} <a href=\"{url}\">{html.escape(str(it.get('label', '?')))} – "
+                     f"{html.escape(str(res.get('label', '?')))}</a>"
                      f"{rent}{dates}"))
     rows.sort()
     send("📋 <b>Logements CROUS libres en Île-de-France</b>\n"
@@ -359,7 +382,19 @@ def load_state():
     return data
 
 
+def redact(text):
+    """Retire tout ce qui ressemble à un token (le fichier seen.json est public)."""
+    tok = os.environ.get("TELEGRAM_TOKEN", "")
+    text = str(text)
+    if tok:
+        text = text.replace(tok, "***")
+    return re.sub(r"\d{6,}:[A-Za-z0-9_-]{20,}", "***", text)
+
+
 def save_state(state):
+    meta = state.get("meta", {})
+    if "last_error" in meta:
+        meta["last_error"] = redact(meta["last_error"])
     STATE_FILE.write_text(json.dumps(state, indent=1, sort_keys=True))
 
 
@@ -480,8 +515,9 @@ def arpej_line(o):
     else:
         when = f"⚠️ entrée {mois} (après le début de ton stage)"
     lock = "\n🔒 Résidence réservée aux partenaires d'ARPEJ (code d'accès nécessaire)" if o["reserved"] else ""
-    return (f"<b>{o['name']}</b> – {o['place']} (≈ {o['minutes']} min d'Ipsos, estimation)\n"
-            f"🏠 {o['type']} · {o['nb']} disponible(s)\n💶 {o['rent']}\n📅 {when}{lock}\n"
+    e = html.escape
+    return (f"<b>{e(o['name'])}</b> – {e(o['place'])} (≈ {o['minutes']} min d'Ipsos, estimation)\n"
+            f"🏠 {e(o['type'])} · {o['nb']} disponible(s)\n💶 {e(o['rent'])}\n📅 {when}{lock}\n"
             f"👉 <a href=\"{ARPEJ}/residences/{o['rid']}\">Déposer mon dossier sur ARPEJ</a>")
 
 
@@ -494,7 +530,7 @@ def arpej_check(state, now):
     except Exception as e:  # ARPEJ en panne : on ne bloque pas le reste du bot
         meta["arpej_fails"] = meta.get("arpej_fails", 0) + 1
         meta["last_error"], meta["last_error_at"] = f"ARPEJ : {e.__class__.__name__}", now
-        print(f"Erreur ARPEJ : {e}", file=sys.stderr)
+        print(redact(f"Erreur ARPEJ : {e}"), file=sys.stderr)
         if meta["arpej_fails"] == FAILS_BEFORE_ALERT:
             send("⚠️ Le bot n'arrive plus à lire le site d'ARPEJ. "
                  "La surveillance du CROUS continue. Je te préviens dès que ARPEJ remarche.")
@@ -619,7 +655,7 @@ def main():
              f"Bot OK : {meta['runs_today']} passages aujourd'hui.\n"
              f"Logements libres en Île-de-France : {len(items)}\n"
              f"Compatibles avec tes dates : {meta['n_compatible']}\n"
-             f"Places ARPEJ libres (< 1 h 30 d'Ipsos) : {len(state.get('arpej', {}))}\n"
+             f"Places ARPEJ libres à moins de 1 h 30 d'Ipsos : {len(state.get('arpej', {}))}\n"
              "Envoie /tout pour la liste complète.")
         meta["last_summary"] = today
 
@@ -631,12 +667,12 @@ def run():
     try:
         main()
     except Exception as e:  # filet de sécurité : on note l'erreur sans perdre la mémoire
-        traceback.print_exc()
+        print(redact(traceback.format_exc()), file=sys.stderr)
         # On garde la mémoire d'avant, et on ne te prévient qu'une fois (pas à chaque passage).
         state = json.loads(state_before) if state_before else {"meta": {}, "items": {}}
         if isinstance(state, dict) and "meta" in state:
             state["meta"]["unexpected"] = state["meta"].get("unexpected", 0) + 1
-            state["meta"]["last_error"] = f"erreur inattendue {e.__class__.__name__}: {str(e)[:150]}"
+            state["meta"]["last_error"] = redact(f"erreur inattendue {e.__class__.__name__}: {str(e)[:150]}")
             state["meta"]["last_error_at"] = now_ts()
             if state["meta"]["unexpected"] == FAILS_BEFORE_ALERT:
                 try:
