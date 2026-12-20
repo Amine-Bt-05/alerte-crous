@@ -20,7 +20,7 @@
  },
  "items": {
   "2542": {
-   "checked": 1797777960.982659,
+   "checked": 1797799858.808787,
    "detail": null,
    "last_reminder": 0,
    "notified_at": 0,
@@ -47,10 +47,10 @@
   "fails": 0,
   "last_error": "erreur inattendue TelegramError: Telegram 404 : Not Found",
   "last_error_at": 1797795985.706313,
-  "last_ok": 1797799544.73566,
+  "last_ok": 1797799858.808787,
   "last_summary": "2026-12-20",
   "n_compatible": 1,
-  "runs_today": 247,
+  "runs_today": 248,
   "tg_offset": 904529149,
   "unexpected": 0
  }
