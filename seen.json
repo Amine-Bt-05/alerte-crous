@@ -21,6 +21,26 @@
    "reminders": 0,
    "status": "none"
   },
+  "2636": {
+   "checked": 1797853243.227515,
+   "detail": null,
+   "last_reminder": 0,
+   "notified_at": 0,
+   "reminders": 0,
+   "status": "none"
+  },
+  "2699": {
+   "checked": 1797853243.227515,
+   "detail": {
+    "arr": "2027-02-15",
+    "dep": "2027-08-31",
+    "mode": "alone"
+   },
+   "last_reminder": 0,
+   "notified_at": 1797853243.227515,
+   "reminders": 0,
+   "status": "ok"
+  },
   "2704": {
    "checked": 1797849336.629792,
    "detail": {
@@ -53,10 +73,10 @@
   "fails": 0,
   "last_error": "erreur inattendue TelegramError: Telegram 404 : Not Found",
   "last_error_at": 1797795985.706313,
-  "last_ok": 1797852937.084243,
+  "last_ok": 1797853243.227515,
   "last_summary": "2026-12-20",
-  "n_compatible": 2,
-  "runs_today": 152,
+  "n_compatible": 3,
+  "runs_today": 153,
   "tg_offset": 904529155,
   "unexpected": 0
  }
