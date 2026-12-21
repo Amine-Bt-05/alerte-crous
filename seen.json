@@ -13,6 +13,18 @@
   "98-2027-1-15333": 1797780658.596742
  },
  "items": {
+  "1751": {
+   "checked": 1797842444.196574,
+   "detail": {
+    "arr": "2027-02-15",
+    "dep": "2027-08-31",
+    "mode": "house_sharing"
+   },
+   "last_reminder": 0,
+   "notified_at": 1797842444.196574,
+   "reminders": 0,
+   "status": "ok"
+  },
   "2542": {
    "checked": 1797821462.429721,
    "detail": null,
@@ -65,10 +77,10 @@
   "fails": 0,
   "last_error": "erreur inattendue TelegramError: Telegram 404 : Not Found",
   "last_error_at": 1797795985.706313,
-  "last_ok": 1797842153.956649,
+  "last_ok": 1797842444.196574,
   "last_summary": "2026-12-20",
-  "n_compatible": 3,
-  "runs_today": 116,
+  "n_compatible": 4,
+  "runs_today": 117,
   "tg_offset": 904529154,
   "unexpected": 0
  }
