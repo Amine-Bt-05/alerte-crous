@@ -77,10 +77,10 @@
   "fails": 0,
   "last_error": "erreur inattendue TelegramError: Telegram 404 : Not Found",
   "last_error_at": 1797795985.706313,
-  "last_ok": 1797849644.556031,
+  "last_ok": 1797849945.115378,
   "last_summary": "2026-12-20",
   "n_compatible": 4,
-  "runs_today": 141,
+  "runs_today": 142,
   "tg_offset": 904529154,
   "unexpected": 0
  }
