@@ -10,21 +10,10 @@
   "22-2027-1-15339": 1797847286.223699,
   "26-2026-12-15298": 1797780658.596742,
   "56-2027-1-15340": 1797852061.777182,
-  "62-2026-12-x": 1797780658.596742
+  "62-2026-12-x": 1797780658.596742,
+  "73-2026-12-15345": 1797854735.733862
  },
  "items": {
-  "1716": {
-   "checked": 1797854488.650465,
-   "detail": {
-    "arr": "2027-02-15",
-    "dep": "2027-08-31",
-    "mode": "house_sharing"
-   },
-   "last_reminder": 0,
-   "notified_at": 1797854488.650465,
-   "reminders": 0,
-   "status": "ok"
-  },
   "2542": {
    "checked": 1797843342.387187,
    "detail": null,
@@ -85,10 +74,10 @@
   "fails": 0,
   "last_error": "erreur inattendue TelegramError: Telegram 404 : Not Found",
   "last_error_at": 1797795985.706313,
-  "last_ok": 1797854488.650465,
+  "last_ok": 1797854735.733862,
   "last_summary": "2026-12-20",
-  "n_compatible": 4,
-  "runs_today": 157,
+  "n_compatible": 3,
+  "runs_today": 158,
   "tg_offset": 904529155,
   "unexpected": 0
  }
