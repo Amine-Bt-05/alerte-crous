@@ -30,13 +30,13 @@
   "arpej_fails": 0,
   "campaign_sig": "48|True|2027-08-31 00:00:00",
   "day": "2026-12-23",
-  "fails": 2,
+  "fails": 0,
   "last_error": "recherche impossible (ConnectionError: HTTPSConnectionPool(host='trouverunlogement.lescrous.fr', port=443): Max retries exceeded with url: /api/fr/search/48 (Caused by NewConnectionError(\"H)",
   "last_error_at": 1798043741.527553,
-  "last_ok": 1798043143.132679,
+  "last_ok": 1798044052.626408,
   "last_summary": "2026-12-22",
   "n_compatible": 1,
-  "runs_today": 211,
+  "runs_today": 212,
   "tg_offset": 904529157,
   "unexpected": 0
  }
