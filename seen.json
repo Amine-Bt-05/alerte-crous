@@ -31,7 +31,7 @@
   "day": "2026-12-24",
   "fails": 1,
   "last_error": "recherche impossible (ConnectionError: HTTPSConnectionPool(host='trouverunlogement.lescrous.fr', port=443): Max retries exceeded with url: /api/fr/search/48 (Caused by NewConnectionError(\"H)",
-  "last_error_at": 1798099218.683523,
+  "last_error_at": 1798099272.007756,
   "last_ok": 1798098951.337561,
   "last_summary": "2026-12-23",
   "n_compatible": 1,
