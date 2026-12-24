@@ -32,10 +32,10 @@
   "fails": 0,
   "last_error": "recherche impossible (HTTPError: 404 Client Error: Not Found for url: https://trouverunlogement.lescrous.fr/api/fr/search/48)",
   "last_error_at": 1798105845.624344,
-  "last_ok": 1798107054.879503,
+  "last_ok": 1798107351.84024,
   "last_summary": "2026-12-23",
   "n_compatible": 1,
-  "runs_today": 113,
+  "runs_today": 114,
   "tg_offset": 904529158,
   "unexpected": 0
  }
