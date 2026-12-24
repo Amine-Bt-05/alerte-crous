@@ -29,13 +29,13 @@
   "arpej_fails": 0,
   "campaign_sig": "48|True|2027-08-31 00:00:00",
   "day": "2026-12-24",
-  "fails": 23,
+  "fails": 0,
   "last_error": "recherche impossible (HTTPError: 404 Client Error: Not Found for url: https://trouverunlogement.lescrous.fr/api/fr/search/48)",
   "last_error_at": 1798105845.624344,
-  "last_ok": 1798098951.337561,
+  "last_ok": 1798106137.295464,
   "last_summary": "2026-12-23",
   "n_compatible": 1,
-  "runs_today": 109,
+  "runs_today": 110,
   "tg_offset": 904529158,
   "unexpected": 0
  }
