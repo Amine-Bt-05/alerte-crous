@@ -34,10 +34,10 @@
   "fails": 0,
   "last_error": "recherche impossible (RetryError: HTTPSConnectionPool(host='trouverunlogement.lescrous.fr', port=443): Max retries exceeded with url: /api/fr/search/48 (Caused by ResponseError('too ma)",
   "last_error_at": 1798444873.46882,
-  "last_ok": 1798459274.456375,
+  "last_ok": 1798459539.499008,
   "last_summary": "2026-12-23",
   "n_compatible": 1,
-  "runs_today": 48,
+  "runs_today": 49,
   "tg_offset": 904529161,
   "unexpected": 0
  }
