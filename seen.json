@@ -9,7 +9,8 @@
   "14-2026-12-15138": 1797780658.596742,
   "23-2026-12-15346": 1797861677.588102,
   "62-2026-12-x": 1797780658.596742,
-  "7-2026-12-15357": 1798017646.314336
+  "7-2026-12-15357": 1798017646.314336,
+  "98-2027-1-15369": 1798547463.779603
  },
  "items": {
   "3006": {
@@ -32,10 +33,10 @@
   "fails": 0,
   "last_error": "recherche impossible (RetryError: HTTPSConnectionPool(host='trouverunlogement.lescrous.fr', port=443): Max retries exceeded with url: /api/fr/search/48 (Caused by ResponseError('too ma)",
   "last_error_at": 1798444873.46882,
-  "last_ok": 1798547146.649534,
+  "last_ok": 1798547463.779603,
   "last_summary": "2026-12-28",
   "n_compatible": 1,
-  "runs_today": 145,
+  "runs_today": 146,
   "tg_offset": 904529161,
   "unexpected": 0
  }
