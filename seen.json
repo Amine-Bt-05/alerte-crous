@@ -1,5 +1,6 @@
 {
  "arpej": {
+  "109-2027-1-15374": 1798632338.619576,
   "114-2026-12-15234": 1797780658.596742,
   "114-2026-12-15236": 1797780658.596742,
   "114-2026-12-15238": 1797780658.596742,
@@ -34,10 +35,10 @@
   "fails": 0,
   "last_error": "recherche impossible (RetryError: HTTPSConnectionPool(host='trouverunlogement.lescrous.fr', port=443): Max retries exceeded with url: /api/fr/search/48 (Caused by ResponseError('too ma)",
   "last_error_at": 1798444873.46882,
-  "last_ok": 1798632077.974722,
+  "last_ok": 1798632338.619576,
   "last_summary": "2026-12-29",
   "n_compatible": 1,
-  "runs_today": 159,
+  "runs_today": 160,
   "tg_offset": 904529161,
   "unexpected": 0
  }
