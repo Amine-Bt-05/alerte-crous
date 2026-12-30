@@ -15,18 +15,6 @@
   "79-2027-1-15366": 1798563677.521021
  },
  "items": {
-  "2555": {
-   "checked": 1798635940.356863,
-   "detail": {
-    "arr": "2027-02-15",
-    "dep": "2027-08-31",
-    "mode": "house_sharing"
-   },
-   "last_reminder": 0,
-   "notified_at": 1798635940.356863,
-   "reminders": 0,
-   "status": "ok"
-  },
   "3006": {
    "checked": 1797669940.586083,
    "detail": {
@@ -47,10 +35,10 @@
   "fails": 0,
   "last_error": "recherche impossible (RetryError: HTTPSConnectionPool(host='trouverunlogement.lescrous.fr', port=443): Max retries exceeded with url: /api/fr/search/48 (Caused by ResponseError('too ma)",
   "last_error_at": 1798444873.46882,
-  "last_ok": 1798635940.356863,
+  "last_ok": 1798636251.682254,
   "last_summary": "2026-12-29",
-  "n_compatible": 2,
-  "runs_today": 172,
+  "n_compatible": 1,
+  "runs_today": 173,
   "tg_offset": 904529161,
   "unexpected": 0
  }
